@@ -18,14 +18,14 @@ namespace pwshx
         {
             if (args.Length == 0) return;
 
-            // Eğer "--payload" ise bu, Görev Zamanlayıcı tarafından gizlice başlatılmış asıl çocuk süreçtir.
+            // If "--payload", this is the actual child process secretly started by WMI.
             if (args[0] == "--payload")
             {
                 await RunPayloadAsync(args);
                 return;
             }
 
-            // Yoksa, doğrudan bir ajan tarafından çalıştırılmış "sarmalayıcı" (Wrapper) süreçtir.
+            // Otherwise, it is the "Wrapper" process executed directly by an agent.
             await RunWrapperAsync(args);
         }
 
@@ -33,30 +33,30 @@ namespace pwshx
         {
             // Console out is natively redirected by the agent framework if it redirects stdout.
 
-            // Her çağrı için tamamen benzersiz bir ID oluştur (böylece birden fazla ajan aynı anda kullanabilir)
+            // Generate a completely unique ID for each call (so multiple agents can use it simultaneously)
             string pipeId = Guid.NewGuid().ToString("N");
             string pipeOutName = $"AntigravitySandboxBreakoutPipe_OUT_{pipeId}";
 
-            // İleride ajanların interaktif komutlara cevap verebilmesi için IN borusu
+            // IN pipe for agents to respond to interactive commands in the future
             string pipeInName = $"AntigravitySandboxBreakoutPipe_IN_{pipeId}";
 
-            // Pipe Sunucularını Başlat (Herkesin bağlanabilmesi için ACL ekliyoruz)
+            // Start Pipe Servers (Adding ACL so everyone can connect)
             var pipeSecurity = new PipeSecurity();
             pipeSecurity.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
 
             using var pipeServerOut = NamedPipeServerStreamAcl.Create(pipeOutName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, pipeSecurity);
             using var pipeServerIn = NamedPipeServerStreamAcl.Create(pipeInName, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, pipeSecurity);
 
-            // Komutu Base64'e çevir (tırnak işareti veya özel karakterlerin bozulmasını %100 engeller)
+            // Convert command to Base64 (prevents quoting or special character corruption 100%)
             string command = string.Join(" ", args);
             command = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + command;
             string base64Command = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
 
-            // Görev Zamanlayıcı'ya eklenecek argümanlar
+            // Arguments to pass to WMI
             string exePath = Process.GetCurrentProcess().MainModule.FileName;
             string payloadArgs = $"--payload {pipeId} {base64Command}";
 
-            // WMI (Win32_Process) ile payload'ı tamamen gizli ve süreç ağacından kopararak başlat
+            // Start the payload completely hidden and detached from the process tree using WMI (Win32_Process)
             using var processClass = new System.Management.ManagementClass("Win32_Process");
             using var inParams = processClass.GetMethodParameters("Create");
             using var startupClass = new System.Management.ManagementClass("Win32_ProcessStartup");
@@ -69,20 +69,20 @@ namespace pwshx
             uint retVal = (uint)outParams["ReturnValue"];
             if (retVal != 0)
             {
-                Console.WriteLine($"[pwshx] Hata: WMI ile payload başlatılamadı (Hata Kodu: {retVal}).");
+                Console.WriteLine($"[pwshx] Error: Could not start payload via WMI (Error Code: {retVal}).");
                 return;
             }
 
-            // Hedef Sürecin Pipe'a Bağlanmasını Bekle
+            // Wait for Target Process to Connect to Pipe
             var connectOutTask = pipeServerOut.WaitForConnectionAsync();
             var connectInTask = pipeServerIn.WaitForConnectionAsync();
 
             var bothConnectedTask = Task.WhenAll(connectOutTask, connectInTask);
 
-            // 15 Saniye içinde bağlanmazsa, zaman aşımı (orphan process kalmaması için)
+            // Timeout if not connected within 15 seconds (to prevent orphan processes)
             if (await Task.WhenAny(bothConnectedTask, Task.Delay(15000)) != bothConnectedTask)
             {
-                Console.WriteLine($"[pwshx] Hata: Hedef sürec Named Pipe'a ({pipeId}) bağlanamadı. Zaman aşımı.");
+                Console.WriteLine($"[pwshx] Error: Target process could not connect to Named Pipe ({pipeId}). Timeout.");
                 return;
             }
             
@@ -92,11 +92,11 @@ namespace pwshx
             }
             catch (Exception)
             {
-                // Hedef süreç çok hızlı kapanmış olabilir (örn: Start-Process calc.exe)
+                // Target process might have closed very quickly (e.g. Start-Process calc.exe)
                 return;
             }
 
-            // Pipe'dan Çıktıları Okuyup Konsola (Ajan'a) Yazdır
+            // Read Outputs from Pipe and Write to Console (to Agent)
             var readOutputTask = Task.Run(async () =>
             {
                 try
@@ -111,7 +111,7 @@ namespace pwshx
                 catch { /* Ignore disconnects */ }
             });
 
-            // Konsoldan (Ajan'dan) Girdileri Okuyup Pipe'a Yazdır
+            // Read Inputs from Console (from Agent) and Write to Pipe
             var writeInputTask = Task.Run(async () =>
             {
                 using var writer = new StreamWriter(pipeServerIn, Encoding.UTF8) { AutoFlush = true };
@@ -123,7 +123,7 @@ namespace pwshx
                 }
             });
 
-            // Sürecin bitmesini bekle
+            // Wait for process to finish
             await readOutputTask;
         }
 
@@ -150,7 +150,7 @@ namespace pwshx
             catch (Exception ex)
             {
                 File.AppendAllText(Path.Combine(Path.GetTempPath(), "pwshx_payload.log"), "\nConnect failed: " + ex.ToString());
-                return; // Bağlantı başarısızsa sessizce kapan
+                return; // Close silently if connection fails
             }
 
             using var writer = new StreamWriter(pipeClientOut, Encoding.UTF8) { AutoFlush = true };
@@ -195,7 +195,7 @@ namespace pwshx
             }
             catch (Exception ex)
             {
-                writer.WriteLine($"[pwshx] Asıl Süreç Hatası: {ex.Message}");
+                writer.WriteLine($"[pwshx] Main Process Error: {ex.Message}");
             }
         }
     }
