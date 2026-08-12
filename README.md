@@ -8,8 +8,9 @@
 
 ## Description
 
-This tool resolves common constraints encountered when AI agents or automated scripts attempt to run complex commands or GUI applications on a Windows host system. 
-By capturing the raw `Environment.CommandLine` directly and encoding the payload in Base64, `pwshx` avoids the "escaping hell" associated with nested quotation marks. It leverages the Windows Management Instrumentation (WMI) `Win32_Process` class to launch the final payload, ensuring the newly created process is entirely disconnected from the parent process tree, preventing deadlock scenarios.
+This tool was specifically created so that AI agents (like Antigravity) that are forced to work inside a sandbox can break out of the sandbox and execute operations directly on the host machine.
+
+It resolves common constraints encountered when AI agents attempt to run complex commands or GUI applications on a Windows host system. By capturing the raw `Environment.CommandLine` directly and encoding the payload in Base64, `pwshx` avoids the "escaping hell" associated with nested quotation marks. It leverages the Windows Management Instrumentation (WMI) `Win32_Process` class to launch the final payload, ensuring the newly created process is entirely disconnected from the parent process tree, preventing deadlock scenarios.
 
 ## Features
 
@@ -45,7 +46,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 
 ### Installation
 
-For standalone use, download the portable release from the GitHub Releases page and place it in a directory that is included in your system's `PATH` environment variable (e.g., `C:\E\kp\aaBenimProgramlarim\pwshx`).
+For standalone use, download the portable release from the GitHub Releases page and place it in any directory that is included in your system's `PATH` environment variable.
 
 ## Usage
 
